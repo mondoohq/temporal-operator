@@ -15,6 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -43,7 +44,9 @@ jobs:
       - name: Authenticate with Google Cloud
         uses: google-github-actions/auth@v3
         with:
-          credentials_json: ${{ secrets.GCP_CREDENTIALS }}
+          workload_identity_provider: projects/855680899344/locations/global/workloadIdentityPools/github-cicd-releases/providers/github-cicd-releases
+          service_account: github-cicd-temporal-operator@mondoo-base-infra.iam.gserviceaccount.com
+          token_format: access_token
       - name: Set up Cloud SDK
         uses: google-github-actions/setup-gcloud@v3
       - name: Docker login (GCR)
