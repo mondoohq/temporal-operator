@@ -2,16 +2,19 @@ name: Publish release artifacts
 
 on:
   release:
-    types: 
+    types:
       - created
 
 env:
-  REGISTRY: ghcr.io
+  REGISTRY: gcr.io/mondoo-base-infra
+  IMAGE: temporal-operator
 
 jobs:
   release:
     if: startsWith(github.ref, 'refs/tags/v') == true
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -19,57 +22,44 @@ jobs:
         with:
           go-version-file: 'go.mod'
           check-latest: true
-      - name: Generate operator hub bundle
-        run: make bundle
+      # Upstream pins the manager image to ghcr.io/alexandrevilain/temporal-operator.
+      # Retarget it before generating so the released artifacts reference the image
+      # this workflow actually pushes.
+      - name: Point manifests at ${{ env.REGISTRY }}
+        run: |
+          make kustomize
+          cd config/manager && "${GITHUB_WORKSPACE}/bin/kustomize" edit set image \
+            ghcr.io/alexandrevilain/temporal-operator=${{ env.REGISTRY }}/${{ env.IMAGE }}:${{ github.ref_name }}
       - name: Generate release artifacts
-        run: make artifacts
+        run: |
+          make manifests
+          make artifacts
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
         with:
           platforms: arm64
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
-      - name: Login to GitHub Container Registry
-        uses: docker/login-action@v3
+      - name: Authenticate with Google Cloud
+        uses: google-github-actions/auth@v3
         with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Docker meta
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: |
-            ${{ env.REGISTRY }}/alexandrevilain/temporal-operator
-          tags: |
-            type=ref,event=tag
+          credentials_json: ${{ secrets.GCP_CREDENTIALS }}
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v3
+      - name: Docker login (GCR)
+        run: gcloud auth configure-docker --quiet
       - name: Build and push operator docker image
         uses: docker/build-push-action@v5
         with:
           context: .
           push: true
           platforms: linux/amd64,linux/arm64
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-      - name: Docker meta bundle
-        id: metabundle
-        uses: docker/metadata-action@v5
-        with:
-          images: |
-            ${{ env.REGISTRY }}/alexandrevilain/temporal-operator-bundle
-          tags: |
-            type=ref,event=tag
-      - name: Build and push bundle docker image
-        uses: docker/build-push-action@v5
-        with:
-          context: .
-          file: bundle.Dockerfile
-          push: true
-          tags: ${{ steps.metabundle.outputs.tags }}
-          labels: ${{ steps.metabundle.outputs.labels }}
+          # gcr.io rejects the extra attestation manifests buildx attaches by default.
+          provenance: false
+          sbom: false
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE }}:${{ github.ref_name }}
       - name: Release
         uses: softprops/action-gh-release@v2
         with:
           files: |
             out/release/artifacts/*.yaml
-          
