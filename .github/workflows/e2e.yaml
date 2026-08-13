@@ -6,6 +6,13 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 defaults:
   run:
     shell: bash
@@ -40,19 +47,22 @@ jobs:
           go-version-file: 'go.mod'
           check-latest: true
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - name: Build
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
         with:
           context: .
           push: false
           tags: temporal-operator:latest
-          cache-from: type=gha
-          cache-to: type=gha
+          # Scope the buildx cache by ref so a PR from a fork cannot poison
+          # a cache blob that the main branch later reads. mode=max stores all
+          # intermediate layers so subsequent PR runs can reuse them.
+          cache-from: type=gha,scope=e2e-${{ github.ref_name }}
+          cache-to: type=gha,scope=e2e-${{ github.ref_name }},mode=max
           outputs: type=docker,dest=${{ env.OPERATOR_IMAGE_PATH }}
 
       - name: Install Kind
-        uses: helm/kind-action@v1
+        uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc # v1.14.0
         with:
           install_only: true
           version: ${{ env.KIND_VERSION }}
