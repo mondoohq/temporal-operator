@@ -9,6 +9,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
+# Deny-by-default at the workflow level so any future job that omits its own
+# `permissions:` block inherits nothing rather than the repo-wide token scope.
+# The release job below explicitly elevates to `contents: write` + `id-token: write`.
+permissions: {}
+
 env:
   REGISTRY: gcr.io/mondoo-base-infra
   IMAGE: temporal-operator
