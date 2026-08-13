@@ -5,6 +5,15 @@ on:
     types:
       - created
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+# Deny-by-default at the workflow level so any future job that omits its own
+# `permissions:` block inherits nothing rather than the repo-wide token scope.
+# The release job below explicitly elevates to `contents: write` + `id-token: write`.
+permissions: {}
+
 env:
   REGISTRY: gcr.io/mondoo-base-infra
   IMAGE: temporal-operator
@@ -25,34 +34,37 @@ jobs:
           check-latest: true
       # Upstream pins the manager image to ghcr.io/alexandrevilain/temporal-operator.
       # Retarget it before generating so the released artifacts reference the image
-      # this workflow actually pushes.
+      # this workflow actually pushes. REF_NAME goes through env, not `${{ }}`
+      # interpolation, so shell-metacharacters in a tag name never reach bash.
       - name: Point manifests at ${{ env.REGISTRY }}
+        env:
+          REF_NAME: ${{ github.ref_name }}
         run: |
           make kustomize
           cd config/manager && "${GITHUB_WORKSPACE}/bin/kustomize" edit set image \
-            ghcr.io/alexandrevilain/temporal-operator=${{ env.REGISTRY }}/${{ env.IMAGE }}:${{ github.ref_name }}
+            "ghcr.io/alexandrevilain/temporal-operator=${REGISTRY}/${IMAGE}:${REF_NAME}"
       - name: Generate release artifacts
         run: |
           make manifests
           make artifacts
       - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
         with:
           platforms: arm64
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - name: Authenticate with Google Cloud
-        uses: google-github-actions/auth@v3
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
         with:
           workload_identity_provider: projects/855680899344/locations/global/workloadIdentityPools/github-cicd-releases/providers/github-cicd-releases
           service_account: github-cicd-temporal-operator@mondoo-base-infra.iam.gserviceaccount.com
           token_format: access_token
       - name: Set up Cloud SDK
-        uses: google-github-actions/setup-gcloud@v3
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
       - name: Docker login (GCR)
         run: gcloud auth configure-docker --quiet
       - name: Build and push operator docker image
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
         with:
           context: .
           push: true
@@ -62,7 +74,7 @@ jobs:
           sbom: false
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE }}:${{ github.ref_name }}
       - name: Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           files: |
             out/release/artifacts/*.yaml
